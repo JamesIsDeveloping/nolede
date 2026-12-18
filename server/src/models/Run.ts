@@ -1,33 +1,26 @@
-import mongoose, { Schema, type Document } from 'mongoose';
+import mongoose, { Schema, type InferSchemaType } from 'mongoose';
 
-export interface RunStats {
-  fetched: number;
-  deduplicated: number;
-  kept: number;
-  discarded: number;
-}
-
-export interface IRun extends Document {
-  startedAt: Date;
-  completedAt?: Date;
-  status: 'running' | 'completed' | 'failed';
-  error?: string;
-  sources: string[];
-  stats: RunStats;
-}
-
-const RunSchema = new Schema<IRun>({
+/** One update: read the feeds, summarise what's new, regroup and rerank. Kept for two weeks. */
+const runSchema = new Schema({
   startedAt: { type: Date, required: true, default: () => new Date() },
-  completedAt: { type: Date },
-  status: { type: String, enum: ['running', 'completed', 'failed'], required: true, default: 'running' },
-  error: { type: String },
-  sources: { type: [String], default: [] },
+  finishedAt: { type: Date },
+  status: { type: String, enum: ['running', 'done', 'failed'], default: 'running', index: true },
+  trigger: { type: String, enum: ['schedule', 'startup', 'manual'], default: 'schedule' },
   stats: {
-    fetched: { type: Number, default: 0 },
-    deduplicated: { type: Number, default: 0 },
-    kept: { type: Number, default: 0 },
-    discarded: { type: Number, default: 0 },
+    candidates: { type: Number, default: 0 },
+    newItems: { type: Number, default: 0 },
+    summarised: { type: Number, default: 0 },
+    skipped: { type: Number, default: 0 },
+    waitingForAi: { type: Number, default: 0 },
+    stories: { type: Number, default: 0 },
+    aiRequests: { type: Number, default: 0 },
   },
+  /** Plain-English note when Gemini could not be used, shown on the page. */
+  aiNote: { type: String },
+  error: { type: String },
+  expiresAt: { type: Date, required: true, default: () => new Date(Date.now() + 14 * 24 * 3600_000) },
 });
+runSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
-export const Run = mongoose.model<IRun>('Run', RunSchema);
+export type RunFields = InferSchemaType<typeof runSchema>;
+export const Run = mongoose.model('Run', runSchema);

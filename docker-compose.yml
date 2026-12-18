@@ -1,31 +1,50 @@
+# Nolede and its database. `docker compose up -d` serves it on http://127.0.0.1:3050.
+# On the VPS this file is included by ~/srv/infra, which drops the port and puts the app behind Caddy.
 services:
-  app:
+  nolede:
     build: .
-    ports:
-      - "127.0.0.1:3050:3050"  # localhost only — nginx proxies from public internet
-    env_file: .env
+    restart: unless-stopped
     environment:
       NODE_ENV: production
-      PORT: 3050
-      # Overrides any MONGODB_URI in .env — connects to the local mongo service
-      MONGODB_URI: mongodb://mongo:27017/nolede
+      PORT: "3000"
+      MONGODB_URI: mongodb://nolede-db:27017/nolede
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      SITE_URL: ${NOLEDE_SITE_URL:-https://nolede.satherley.org}
+    ports:
+      - "127.0.0.1:3050:3000"
+    networks:
+      - nolede-internal
     depends_on:
-      mongo:
+      nolede-db:
         condition: service_healthy
-    restart: unless-stopped
+    mem_limit: 384m
+    logging: &logs
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  mongo:
-    image: mongo:7
-    volumes:
-      - mongo_data:/data/db
-    healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+  nolede-db:
+    image: mongo:8
     restart: unless-stopped
-    # Mongo is not exposed to the host — only reachable inside the Docker network
+    # --quiet stops MongoDB logging every connection: the old setup wrote 9 GB of those.
+    command: ["mongod", "--quiet", "--wiredTigerCacheSizeGB", "0.25"]
+    volumes:
+      - nolede-db:/data/db
+    networks:
+      - nolede-internal
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    mem_limit: 512m
+    logging: *logs
+
+networks:
+  nolede-internal:
 
 volumes:
-  mongo_data:
+  nolede-db:

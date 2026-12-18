@@ -1,328 +1,207 @@
-import { useState, useEffect, useRef } from "react";
-import type { Run, Article, Category } from "./types";
-import { fetchRuns, fetchArticles, triggerRun, rescoreRun } from "./api/client";
-import { CategoryFilter } from "./components/CategoryFilter";
-import { DayPicker } from "./components/DayPicker";
-import { SourceDropdown, ALL_SOURCES } from "./components/SourceDropdown";
-import { ArticleCard } from "./components/ArticleCard";
+import { useEffect, useMemo, useState } from 'react';
+import { fetchStatus, fetchStories } from './api';
+import { isTuned, personalise, usePrefs, type Weight } from './prefs';
+import { Settings } from './Settings';
+import { StoryView } from './StoryView';
+import { clock, dayLabel, longDate, todayNz } from './time';
+import { CATEGORIES, CATEGORY_NAMES, type Category, type Status, type Story } from './types';
 
-const PREFS_KEY = "nolede-prefs";
-
-function loadPrefs() {
-  try {
-    return JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-const PAGE_SIZE = 20;
-const POLL_MS = 5_000;
-
-function lastUpdatedLabel(run: Run | null): string {
-  if (!run?.completedAt) return "";
-  const date = new Date(run.completedAt);
-  const now = new Date();
-  const timeStr = date.toLocaleTimeString([], {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  if (date.toDateString() === now.toDateString())
-    return `Updated today at ${timeStr}`;
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString())
-    return `Updated yesterday at ${timeStr}`;
-  const dateStr = date.toLocaleDateString("en-NZ", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  });
-  return `Updated ${dateStr} at ${timeStr}`;
-}
+type Section = 'top' | Category;
+const PER_SECTION = 4;
+const ORDER: Weight[] = ['more', 'normal', 'less'];
 
 export default function App() {
-  const [latestRun, setLatestRun] = useState<Run | null>(null);
-  const [completedRuns, setCompletedRuns] = useState<Run[]>([]);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [category, setCategory] = useState<Category | null>(null);
-  const [enabledSources, setEnabledSources] = useState<string[]>(() => {
-    const prefs = loadPrefs();
-    const saved = prefs.enabledSources;
-    return Array.isArray(saved) && saved.length > 0 ? saved : [...ALL_SOURCES];
-  });
-  const [sort, setSort] = useState<string>(() => {
-    const prefs = loadPrefs();
-    return typeof prefs.sort === "string" ? prefs.sort : "importance_desc";
-  });
-  const [hasMore, setHasMore] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [rescoring, setRescoring] = useState(false);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [stories, setStories] = useState<Story[] | null>(null);
+  const [day, setDay] = useState<string | null>(null);
+  const [section, setSection] = useState<Section>('top');
   const [error, setError] = useState<string | null>(null);
+  const [tuning, setTuning] = useState(false);
+  const [prefs, setPrefs] = usePrefs();
 
-  const sentinelRef = useRef<HTMLDivElement>(null);
-
-  // Persist sort + source prefs to localStorage
+  // Status every five minutes; stories again whenever an update has finished.
   useEffect(() => {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ sort, enabledSources }));
-  }, [sort, enabledSources]);
-
-  // Refs so the IntersectionObserver callback always has fresh values
-  const stateRef = useRef({
-    hasMore, loadingMore, loading, articles, category, sort, selectedRunId, enabledSources,
-  });
-  stateRef.current = {
-    hasMore, loadingMore, loading, articles, category, sort, selectedRunId, enabledSources,
-  };
-
-  // ── Load articles (reset = first page, append = next page) ──────────────
-  async function loadArticles(opts: { reset: boolean }) {
-    const {
-      category: cat,
-      sort: s,
-      articles: prev,
-      selectedRunId: runId,
-      enabledSources: sources,
-    } = stateRef.current;
-    const offset = opts.reset ? 0 : prev.length;
-
-    if (opts.reset) {
-      setLoading(true);
-      setArticles([]);
-      setHasMore(true);
-    } else {
-      setLoadingMore(true);
-    }
-
-    try {
-      const data = await fetchArticles({
-        runId: runId ?? undefined,
-        sources: sources.length < ALL_SOURCES.length ? sources : undefined,
-        category: cat,
-        offset,
-        limit: PAGE_SIZE,
-        sort: s,
-      });
-      setArticles((existing) => (opts.reset ? data : [...existing, ...data]));
-      setHasMore(data.length === PAGE_SIZE);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      if (opts.reset) setLoading(false);
-      else setLoadingMore(false);
-    }
-  }
-
-  // Stable ref so IntersectionObserver callback never goes stale
-  const loadMoreRef = useRef<() => void>();
-  loadMoreRef.current = () => {
-    const { hasMore: hm, loadingMore: lm, loading: l } = stateRef.current;
-    if (!hm || lm || l) return;
-    void loadArticles({ reset: false });
-  };
-
-  // ── IntersectionObserver (set up once) ──────────────────────────────────
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) loadMoreRef.current?.();
-      },
-      { rootMargin: "300px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  // ── Initial data load ────────────────────────────────────────────────────
-  useEffect(() => {
-    void loadArticles({ reset: true });
-    void fetchRuns(7).then((runs) => {
-      setLatestRun(runs[0] ?? null);
-      setCompletedRuns(runs.filter((r) => r.status === "completed"));
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // ── Reload when filters change ───────────────────────────────────────────
-  const filterKey = (category ?? "") + "|" + sort + "|" + (selectedRunId ?? "") + "|" + enabledSources.slice().sort().join(",");
-  const prevFilterKey = useRef<string | null>(null);
-  useEffect(() => {
-    if (prevFilterKey.current === null) {
-      prevFilterKey.current = filterKey;
-      return; // skip — initial load handled above
-    }
-    if (prevFilterKey.current !== filterKey) {
-      prevFilterKey.current = filterKey;
-      void loadArticles({ reset: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterKey]);
-
-  // ── Poll while a run is in progress ─────────────────────────────────────
-  useEffect(() => {
-    if (latestRun?.status !== "running") return;
-    const id = setInterval(async () => {
-      const runs = await fetchRuns(7);
-      const run = runs[0] ?? null;
-      setLatestRun(run);
-      setCompletedRuns(runs.filter((r) => r.status === "completed"));
-      if (run?.status === "completed") {
-        void loadArticles({ reset: true });
-      }
-    }, POLL_MS);
+    const load = () => fetchStatus().then(setStatus).catch(() => {});
+    void load();
+    const id = setInterval(load, 5 * 60_000);
     return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [latestRun?.status]);
+  }, []);
 
-  const [adminMode, setAdminMode] = useState(false);
-  const updatedLabel = lastUpdatedLabel(latestRun);
-  const isRunning = latestRun?.status === "running";
+  const lastUpdateAt = status?.lastUpdate?.at ?? '';
+  useEffect(() => {
+    let current = true;
+    fetchStories(day)
+      .then((s) => current && (setStories(s), setError(null)))
+      .catch((e: Error) => current && setError(e.message));
+    return () => {
+      current = false;
+    };
+  }, [day, lastUpdateAt]);
 
-  async function handleTriggerRun() {
-    if (isRunning) return;
-    try {
-      await triggerRun([]);
-      const runs = await fetchRuns(7);
-      setLatestRun(runs[0] ?? null);
-      setCompletedRuns(runs.filter((r) => r.status === "completed"));
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
+  const ranked = useMemo(() => personalise(stories ?? [], prefs, day === null), [stories, prefs, day]);
+  const waitingCount = ranked.filter((s) => !s.summarised).length;
 
-  async function handleRescore() {
-    const runId = selectedRunId ?? latestRun?._id;
-    if (!runId || rescoring) return;
-    setRescoring(true);
-    try {
-      await rescoreRun(runId);
-      void loadArticles({ reset: true });
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setRescoring(false);
-    }
+  function choose(next: Section) {
+    setSection(next);
+    window.scrollTo({ top: 0 });
   }
 
   return (
-    <div className="app">
-      <header className="app__header">
-        <div>
-          <h1 className="app__title" onClick={() => setAdminMode((m) => !m)}>
-            Nolede
-          </h1>
-          <p className="app__subtitle">
-            {isRunning ? "Updating…" : updatedLabel || "\u00a0"}
-          </p>
+    <div className="page">
+      <header className="masthead">
+        <div className="masthead__dateline">
+          <span>{longDate()}</span>
+          <span>{status?.updating ? 'Updating now…' : updatedLabel(lastUpdateAt)}</span>
         </div>
-        {adminMode && (
-          <div className="app__header-actions">
-            <button
-              className="app__trigger"
-              onClick={() => { void handleRescore(); }}
-              disabled={rescoring || isRunning}
-            >
-              {rescoring ? "Rescoring…" : "Rescore"}
-            </button>
-            <button
-              className="app__trigger"
-              onClick={() => { void handleTriggerRun(); }}
-              disabled={isRunning}
-            >
-              {isRunning ? "Running…" : "Run now"}
-            </button>
-          </div>
-        )}
+        <h1 className="masthead__title">
+          <a href="/" onClick={(e) => (e.preventDefault(), setDay(null), choose('top'))}>
+            Nolede
+          </a>
+        </h1>
+        <p className="masthead__tagline">The news from New Zealand and the world, in brief</p>
       </header>
 
-      {error && <div className="app__error">{error}</div>}
+      <nav className="sections" aria-label="Sections">
+        <button type="button" aria-current={section === 'top' ? 'page' : undefined} onClick={() => choose('top')}>
+          Front page
+        </button>
+        {CATEGORIES.filter((c) => prefs.weights[c] !== 'hide').map((c) => (
+          <button key={c} type="button" aria-current={section === c ? 'page' : undefined} onClick={() => choose(c)}>
+            {CATEGORY_NAMES[c]}
+          </button>
+        ))}
+      </nav>
 
-      <CategoryFilter selected={category} onChange={setCategory} />
-
-      <div className="app__toolbar">
-        <DayPicker
-          runs={completedRuns}
-          selectedId={selectedRunId}
-          onChange={setSelectedRunId}
-        />
-        <SourceDropdown enabled={enabledSources} onChange={setEnabledSources} />
-        <select
-          className="app__sort"
-          value={sort}
-          onChange={(e) => setSort(e.target.value)}
-          aria-label="Sort order"
-        >
-          <option value="importance_desc">Most important</option>
-          <option value="time_desc">Newest first</option>
-          <option value="time_asc">Oldest first</option>
-          <option value="title_asc">Title A–Z</option>
-        </select>
+      <div className="toolbar">
+        <div className="days" role="group" aria-label="Day">
+          <button type="button" aria-pressed={day === null} onClick={() => setDay(null)}>
+            Last 24 hours
+          </button>
+          {(status?.days ?? [])
+            .filter((d) => d.date <= todayNz())
+            .map((d) => (
+              <button key={d.date} type="button" aria-pressed={day === d.date} onClick={() => setDay(d.date)}>
+                {dayLabel(d.date)}
+              </button>
+            ))}
+        </div>
+        <button type="button" className="text-button tune" onClick={() => setTuning(true)}>
+          Tune{isTuned(prefs) ? ' (on)' : ''}
+        </button>
       </div>
 
-      {loading && <div className="app__loading">Loading…</div>}
-
-      {isRunning && !loading && (
-        <div className="app__loading">Pipeline running…</div>
+      {status?.lastUpdate?.aiNote && waitingCount > 0 && (
+        <p className="notice">
+          {status.lastUpdate.aiNote}. Stories marked “outlet's wording” will be summarised at the next update.
+        </p>
       )}
+      {error && <p className="notice">Couldn't load the news ({error}). Try again shortly.</p>}
 
-      <main className="app__articles">
-        {articles.map((article) => (
-          <ArticleCard key={article._id} article={article} />
-        ))}
+      <main>
+        {stories === null && !error ? (
+          <p className="empty">Loading…</p>
+        ) : ranked.length === 0 ? (
+          <p className="empty">
+            {stories?.length
+              ? 'Nothing left after your tuning. Open “Tune” to show more.'
+              : 'No stories yet. The first update runs a minute after start-up; check back soon.'}
+          </p>
+        ) : section === 'top' ? (
+          <FrontPage ranked={ranked} weights={prefs.weights} onSection={choose} />
+        ) : (
+          <SectionPage section={section} ranked={ranked} />
+        )}
       </main>
 
-      {/* Infinite scroll sentinel */}
-      <div ref={sentinelRef} />
-
-      {loadingMore && <div className="app__loading-more">Loading more…</div>}
-
-      {!hasMore && articles.length > 0 && (
-        <div className="app__end">You're all caught up</div>
-      )}
-
-      {!loading &&
-        !loadingMore &&
-        articles.length === 0 &&
-        !isRunning && (
-          <p className="app__empty">
-            {latestRun
-              ? "No articles match the current filters."
-              : "No news yet — check back soon."}
-          </p>
-        )}
-
-      <footer className="app__footer">
-        <a
-          href="https://james.org.nz"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Creator
-        </a>
-        <span className="app__footer-sep" aria-hidden="true">
-          x
-        </span>
-        <span className="app__footer-text">
-          Content on this website is summarised by Artificial Intelligence. AI
-          makes mistakes, hallucinates and has biases. Keep this in mind when
-          consuming this website.
-        </span>
-        <span className="app__footer-sep" aria-hidden="true">
-          x
-        </span>
-        <a
-          href="https://www.flaticon.com/free-icons/paper"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="paper icons"
-        >
-          Icons
-        </a>
+      <footer className="colophon">
+        <p>
+          Nolede reads the public news feeds of RNZ, Stuff, the NZ Herald, 1News, the BBC, ABC, NPR and CBS a few
+          times a day. Reports of the same event are grouped, and Google’s Gemini writes the short versions from the
+          outlets’ own reporting. It can get things wrong: follow the links for the full story.
+        </p>
+        <p>
+          <a href="https://james.satherley.org" target="_blank" rel="noopener noreferrer">
+            Made by James
+          </a>
+        </p>
       </footer>
+
+      {status && (
+        <Settings open={tuning} onClose={() => setTuning(false)} prefs={prefs} onChange={setPrefs} sources={status.sources} />
+      )}
     </div>
+  );
+}
+
+/** "Updated 12:31pm", or "Updated Yesterday 9:30pm" when the last update wasn't today. */
+function updatedLabel(iso: string): string {
+  if (!iso) return '';
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland' }).format(new Date(iso));
+  return `Updated ${date === todayNz() ? '' : dayLabel(date) + ' '}${clock(iso)}`;
+}
+
+function FrontPage({ ranked, weights, onSection }: { ranked: Story[]; weights: Record<Category, Weight>; onSection: (s: Section) => void }) {
+  const [lead, ...rest] = ranked;
+  const top = rest.slice(0, 4);
+  const shown = new Set([lead, ...top].map((s) => s?.id));
+  const remaining = ranked.filter((s) => !shown.has(s.id));
+  const sections = ORDER.flatMap((w) => CATEGORIES.filter((c) => weights[c] === w))
+    .map((c) => ({ c, list: remaining.filter((s) => s.category === c) }))
+    .filter((x) => x.list.length > 0);
+
+  return (
+    <>
+      {lead && (
+        <section className="front" aria-label="Top stories">
+          <StoryView story={lead} variant="lead" showSection />
+          {top.length > 0 && (
+            <div className="front__grid">
+              {top.map((s) => (
+                <StoryView key={s.id} story={s} variant="top" showSection />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+      {sections.map(({ c, list }) => (
+        <section className="desk" key={c} aria-labelledby={`desk-${c}`}>
+          <h2 className="desk__title" id={`desk-${c}`}>
+            <button type="button" onClick={() => onSection(c)}>
+              {CATEGORY_NAMES[c]}
+            </button>
+          </h2>
+          <div className="desk__list">
+            {list.slice(0, PER_SECTION).map((s) => (
+              <StoryView key={s.id} story={s} variant="list" />
+            ))}
+          </div>
+          {list.length > PER_SECTION && (
+            <button type="button" className="text-button desk__more" onClick={() => onSection(c)}>
+              All {list.length} in {CATEGORY_NAMES[c]}
+            </button>
+          )}
+        </section>
+      ))}
+    </>
+  );
+}
+
+function SectionPage({ section, ranked }: { section: Category; ranked: Story[] }) {
+  const list = ranked.filter((s) => s.category === section);
+  return (
+    <section className="desk desk--page" aria-labelledby="section-title">
+      <h2 className="desk__title" id="section-title">
+        {CATEGORY_NAMES[section]}
+      </h2>
+      {list.length === 0 ? (
+        <p className="empty">Nothing in {CATEGORY_NAMES[section]} for this period.</p>
+      ) : (
+        <div className="desk__list">
+          {list.map((s) => (
+            <StoryView key={s.id} story={s} variant="list" />
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

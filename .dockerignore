@@ -1,9 +1,7 @@
-node_modules
-*/node_modules
-server/dist
-client/dist
+**/node_modules
+**/dist
 .env
-logs/
 .git
-railway.toml
+.github
+.claude
 *.log

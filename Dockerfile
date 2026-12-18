@@ -1,37 +1,23 @@
-# ── Stage 1: Build ───────────────────────────────────────────────────────────
-FROM node:20-slim AS builder
+# Build the server (TypeScript) and the web page (Vite), then copy only what runs into a small image.
+FROM node:24-alpine AS build
 WORKDIR /app
+COPY package.json package-lock.json ./
+COPY server/package.json server/
+COPY client/package.json client/
+RUN npm ci --no-audit --no-fund
+COPY server server
+COPY client client
+RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 
-# Install deps (needs devDeps for tsc + vite)
-COPY package*.json ./
-COPY server/package*.json ./server/
-COPY client/package*.json ./client/
-RUN npm ci
-
-# Build server (tsc) and client (vite)
-COPY . .
-RUN npm run build
-
-# ── Stage 2: Production ──────────────────────────────────────────────────────
-# The Playwright image ships with Chromium pre-installed and version-matched
-# to the npm package, so no browser download is needed at runtime.
-FROM mcr.microsoft.com/playwright:v1.50.0-noble
+FROM node:24-alpine
+ENV NODE_ENV=production PORT=3000
 WORKDIR /app
-
-# Production deps only
-COPY package*.json ./
-COPY server/package*.json ./server/
-COPY client/package*.json ./client/
-RUN npm ci --omit=dev
-
-# Compiled output from builder
-COPY --from=builder /app/server/dist ./server/dist
-COPY --from=builder /app/client/dist ./client/dist
-
-# Directory used by Playwright HTML debug snapshots
-RUN mkdir -p logs
-
-ENV NODE_ENV=production
-EXPOSE 3050
-
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/server/package.json ./server/
+COPY --from=build /app/server/dist ./server/dist
+COPY --from=build /app/client/dist ./client/dist
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=60s --timeout=5s --start-period=30s CMD wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1
 CMD ["node", "server/dist/server.js"]

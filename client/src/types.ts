@@ -1,42 +1,41 @@
-export interface RunStats {
-  fetched: number;
-  deduplicated: number;
-  kept: number;
-  discarded: number;
-}
-
-export interface Run {
-  _id: string;
-  startedAt: string;
-  completedAt?: string;
-  status: 'running' | 'completed' | 'failed';
-  error?: string;
-  stats: RunStats;
-}
-
-export interface ArticleSource {
-  name: string;
-  url: string;
-}
-
 export const CATEGORIES = [
-  'politics', 'sports', 'business', 'crime', 'world',
-  'environment', 'health', 'entertainment', 'local',
+  'nz', 'politics', 'world', 'business', 'crime',
+  'health', 'environment', 'science', 'sport', 'entertainment',
 ] as const;
+export type Category = (typeof CATEGORIES)[number];
 
-export type Category = typeof CATEGORIES[number];
+export const CATEGORY_NAMES: Record<Category, string> = {
+  nz: 'New Zealand',
+  politics: 'Politics',
+  world: 'World',
+  business: 'Business',
+  crime: 'Crime & justice',
+  health: 'Health',
+  environment: 'Environment',
+  science: 'Science & tech',
+  sport: 'Sport',
+  entertainment: 'Entertainment',
+};
 
-export interface Article {
-  _id: string;
-  runId: string;
-  sources: ArticleSource[];
-  title: string | null;
-  publishedAt: string;
-  headline: string | null;
+export interface Story {
+  id: string;
+  headline: string;
   summary: string;
-  detail: string | null;
+  detail: string;
   category: Category;
-  importance: number;
-  aiMerged: boolean;
-  createdAt: string;
+  sources: { name: string; url: string }[];
+  summarised: boolean;
+  firstPublishedAt: string;
+  lastPublishedAt: string;
+  score: number;
+  impact: number | null;
+  nz: number | null;
+}
+
+export interface Status {
+  updating: boolean;
+  lastUpdate: { at: string; ok: boolean; aiNote: string | null } | null;
+  days: { date: string; stories: number }[];
+  sources: string[];
+  timezone: string;
 }

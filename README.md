@@ -1,59 +1,65 @@
 # Nolede
 
-A daily NZ-focused news digest. Scrapes articles from NZ Herald, RNZ, Stuff, AP News, NPR, The Guardian, and CBS News — deduplicates cross-source stories, summarises them with GPT-4o-mini, and scores them by relative importance.
+A news digest for New Zealand. A few times a day Nolede reads the public feeds of RNZ, Stuff,
+the NZ Herald, 1News, the BBC, ABC, NPR and CBS, groups reports of the same event, and has
+Google's Gemini (free tier) write a short headline, summary and paragraph for each story.
 
-## Stack
+Live at <https://nolede.satherley.org>.
 
-- **Server** — Node.js, Express, MongoDB (Mongoose), node-cron, Playwright
-- **Client** — React, Vite, TypeScript
-- **AI** — OpenAI GPT-4o-mini (summarisation, deduplication, importance scoring)
-- **Deploy** — Docker + docker-compose, Railway-ready
+## How it works
 
-## Features
+1. **Read feeds.** RSS/Atom only, with an honest `NoledeBot` user agent. Article pages are read for
+   their text where robots.txt allows; otherwise the feed's own text is used. Sites that refuse
+   automated readers (the Guardian, AP) are left out rather than worked around.
+2. **Summarise what's new.** Each article goes to Gemini once (results are kept by URL), eight per
+   request, so a normal day is about 40 requests: far inside the free tier.
+3. **Group the same event.** Gemini groups reports across outlets, because headlines differ too much
+   for word matching. Earlier groupings are kept, so stories don't jump around between updates.
+4. **Rank.** Gemini rates each story's impact and relevance to New Zealand against fixed anchors,
+   and stories covered by more outlets get a boost. Importance is personal, so readers can turn
+   sections up, down or off, drop outlets and mute words under **Tune** (saved in their browser).
 
-- RSS + HTML scraping across 7 sources
-- Jaccard + AI headline deduplication (cross-source stories merged)
-- AI-generated headline, summary, and detail per article
-- Relative importance scoring (0–100) across each run's full article set
-- Category filtering, source filtering, sort options, day picker
-- Infinite scroll, dark theme, mobile-friendly
+If Gemini is unavailable (no key, the free daily limit, an outage) nothing breaks: stories appear
+in the outlets' own words and are summarised at the next update.
 
-## Setup
-
-```bash
-cp .env.example .env
-# Fill in OPENAI_API_KEY and (optionally) MONGODB_URI
-npm install
-```
-
-**Dev:**
+## Running it
 
 ```bash
-npm run dev:server   # Express on :3050
-npm run dev:client   # Vite on :5173 (proxies /api to :3050)
+cp .env.example .env      # add a free key from https://aistudio.google.com/apikey
+docker compose up -d      # http://127.0.0.1:3050
 ```
 
-**Production (Docker):**
+Development: `npm install`, a local MongoDB, then `npm run dev:server` and `npm run dev:client`
+(http://localhost:5173).
+
+Admin commands (inside the container; there is deliberately no web button for these):
 
 ```bash
-docker compose up -d
+docker compose exec nolede node server/dist/cli.js status    # counts and the last updates
+docker compose exec nolede node server/dist/cli.js run       # update now
+docker compose exec nolede node server/dist/cli.js rescore   # re-rate importance at the next update
 ```
 
-Trigger a pipeline run:
+## Settings
 
-```bash
-curl -X POST http://localhost:3050/api/runs/trigger
-```
+| Variable | Default | |
+|---|---|---|
+| `GEMINI_API_KEY` | (none) | Free key. Without it Nolede shows the outlets' own summaries. |
+| `GEMINI_MODEL` | `gemini-flash-lite-latest` | Any Gemini model your key can use. |
+| `GEMINI_MAX_REQUESTS_PER_DAY` | `200` | Nolede's own cap, under the free tier's. |
+| `CRON_SCHEDULE` | `30 6,12,17,21 * * *` | When to update, in `TIMEZONE`. Semicolon-separated for several. |
+| `TIMEZONE` | `Pacific/Auckland` | |
+| `MONGODB_URI` | `mongodb://localhost:27017/nolede` | Set by docker-compose. |
 
-## Environment Variables
+## Keeping itself tidy
 
-| Variable         | Required | Default                            | Description                                                   |
-| ---------------- | -------- | ---------------------------------- | ------------------------------------------------------------- |
-| `OPENAI_API_KEY` | Yes      | —                                  | OpenAI API key                                                |
-| `MONGODB_URI`    | No       | `mongodb://localhost:27017/nolede` | MongoDB connection string                                     |
-| `PORT`           | No       | `3050`                             | Server port                                                   |
-| `CRON_SCHEDULE`  | No       | `0 18 * * *`                       | node-cron schedule(s), UTC. Semicolon-separated for multiple. |
+- Articles are deleted 4 days after publication, stories 8 days after their last report and update
+  records after 14 days (MongoDB TTL indexes).
+- Container logs are capped at 3 × 10 MB each, and MongoDB runs with `--quiet` so it doesn't log
+  every connection.
+- No headless browser: the image is about 200 MB.
 
-## License
+## Licence
 
-Nolede Noncommercial Copyleft License — non-commercial use only, derivatives must use the same terms. See [LICENSE](LICENSE).
+Nolede Noncommercial Copyleft License: non-commercial use only, derivatives under the same terms.
+See [LICENSE](LICENSE).
