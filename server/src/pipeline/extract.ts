@@ -1,6 +1,8 @@
 import { load, type CheerioAPI } from 'cheerio';
 
 export interface Extracted {
+  /** The page's headline, without the site name tacked on. */
+  title: string;
   text: string;
   publishedAt: Date | null;
   description: string;
@@ -16,9 +18,10 @@ export function trimText(text: string, max = MAX_TEXT_CHARS): string {
   return (lastBreak > max * 0.6 ? cut.slice(0, lastBreak + 1) : cut).trim();
 }
 
-function walkJsonLd($: CheerioAPI): { body: string; published: string } {
+function walkJsonLd($: CheerioAPI): { body: string; published: string; headline: string } {
   let body = '';
   let published = '';
+  let headline = '';
   $('script[type="application/ld+json"]').each((_, el) => {
     let data: unknown;
     try {
@@ -35,11 +38,12 @@ function walkJsonLd($: CheerioAPI): { body: string; published: string } {
         const obj = node as Record<string, unknown>;
         if (!body && typeof obj.articleBody === 'string' && obj.articleBody.length > 200) body = obj.articleBody;
         if (!published && typeof obj.datePublished === 'string') published = obj.datePublished;
+        if (!headline && typeof obj.headline === 'string' && /Article|Posting/.test(String(obj['@type']))) headline = obj.headline;
         for (const value of Object.values(obj)) if (value && typeof value === 'object') stack.push(value);
       }
     }
   });
-  return { body, published };
+  return { body, published, headline };
 }
 
 function paragraphs($: CheerioAPI, selector: string): string {
@@ -72,7 +76,9 @@ export function extractArticle(html: string, bodySelector?: string): Extracted {
     $('time[datetime]').first().attr('datetime') ||
     '';
   const published = publishedRaw ? new Date(publishedRaw) : null;
+  const rawTitle = ld.headline || $('meta[property="og:title"]').attr('content') || $('title').first().text() || '';
   return {
+    title: rawTitle.replace(/\s+[|–—-]\s+[^|–—-]{2,40}$/, '').replace(/\s+/g, ' ').trim(),
     text: text.length >= 300 ? trimText(text) : '',
     publishedAt: published && !Number.isNaN(published.getTime()) ? published : null,
     description: ($('meta[property="og:description"]').attr('content') ?? '').trim(),

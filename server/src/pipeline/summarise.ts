@@ -2,25 +2,38 @@ import { CATEGORIES, asCategory } from '../categories.js';
 import type { ItemDoc } from '../models/Item.js';
 import { AiUnavailable, generateJson } from './gemini.js';
 
-/** Articles per Gemini request. Batching keeps a day's work to a few dozen requests. */
-const BATCH = 8;
+/** Articles per Gemini request. Bigger batches use fewer of the free tier's daily requests. */
+const BATCH = 20;
 const MAX_ATTEMPTS = 3;
 
-const SYSTEM = `You write the short versions of news articles for Nolede, a daily news digest read in New Zealand.
+const SYSTEM = `You write the short versions of news articles for Nolede, a news digest for readers in
+New Zealand. Tell readers what happened as fairly and neutrally as a news agency would.
 
-For each article decide whether it is news: a report of something that happened or was announced.
-Not news: paywall or login stubs, live blogs with no content yet, opinion columns, reviews, recipes,
-quizzes, puzzles, horoscopes, shopping or deal roundups, competitions, and promotional pieces.
+First decide whether each article is news: a report of something that happened or was announced.
+Not news: opinion, columns, editorials, analysis or commentary, reviews, newsletters and roundups of
+other stories, paywall or login stubs, live blogs with no content yet, recipes, quizzes, puzzles,
+horoscopes, shopping or deal roundups, competitions, and sponsored or promotional pieces.
 
 For news, write:
-- headline: 6 to 12 words, sentence case (capitalise only the first word and proper nouns), no full stop,
-  plain and specific like a good newspaper. No clickbait, no questions, no "here's why".
-- summary: one sentence of 20 to 35 words saying who did what, where, and why it matters.
-- detail: 60 to 110 words adding the most useful context and facts from the article.
+- headline: 6 to 12 words, sentence case (capitalise only the first word and proper nouns), no full
+  stop. Say what happened, plainly and specifically. No clickbait, no questions, no "here's why".
+- summary: one sentence of 20 to 35 words: who did what, where, and why it matters.
+- detail: 60 to 110 words with the most useful further facts and context from the article.
 - category: one of ${CATEGORIES.join(', ')}. Use "nz" for general New Zealand news that fits nowhere else.
 
-Rules: use only facts in the article; keep names, numbers and quotes exact; neutral tone, past tense;
-New Zealand English spelling. Return one entry per article, using the article's id.`;
+Neutrality:
+- Use only facts in the article. Add no background, opinion or prediction of your own.
+- Attribute claims, accusations, estimates and descriptions to whoever made them ("police said",
+  "the union says", "according to the ministry"). Only established facts go unattributed.
+- Use neutral words. No loaded or emotive verbs and adjectives ("slammed", "blasted", "shocking",
+  "controversial", "radical") except inside an attributed quote.
+- Don't take on the outlet's angle or tone. Where the article gives more than one side, include each
+  fairly, and include the response of anyone accused if the article has it.
+- Describe people and groups by their roles and the names they use for themselves; use official titles.
+- Report what happened rather than reactions to it, unless the reaction is the news.
+- Keep names, numbers and quotes exact. Past tense for events. New Zealand English spelling.
+
+Return one entry per article, using the article's id.`;
 
 const SCHEMA = {
   type: 'object',
@@ -62,7 +75,7 @@ export async function summariseItems(items: ItemDoc[], counter: { requests: numb
 
     let reply: Reply;
     try {
-      reply = await generateJson<Reply>({ label: 'summarise', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 6000 }, counter);
+      reply = await generateJson<Reply>({ label: 'summarise', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 20000 }, counter);
     } catch (err) {
       if (err instanceof AiUnavailable) {
         result.aiNote = err.message;

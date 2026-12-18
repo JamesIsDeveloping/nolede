@@ -73,7 +73,7 @@ export async function clusterItems(items: ItemDoc[], counter: { requests: number
       .join('\n');
     try {
       const reply = await generateJson<{ groups: number[][] }>(
-        { label: 'cluster', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 4000 },
+        { label: 'cluster', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 8000 },
         counter,
       );
       for (const group of reply.groups ?? []) {
@@ -82,8 +82,8 @@ export async function clusterItems(items: ItemDoc[], counter: { requests: number
       }
       usedAi = true;
     } catch (err) {
-      aiNote = err instanceof AiUnavailable ? err.message : (err as Error).message;
-      if (!(err instanceof AiUnavailable)) console.error(`[cluster] ${aiNote}`);
+      if (err instanceof AiUnavailable) aiNote = err.message;
+      else console.error(`[cluster] ${(err as Error).message}; grouping by headline words instead`);
       // Fallback: obvious matches by headline wording only.
       const sets = items.map((item) => words(headlineOf(item)));
       for (let i = 0; i < items.length; i++) {

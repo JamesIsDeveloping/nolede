@@ -3,7 +3,7 @@ import { fetchStatus, fetchStories } from './api';
 import { isTuned, personalise, usePrefs, type Weight } from './prefs';
 import { Settings } from './Settings';
 import { StoryView } from './StoryView';
-import { clock, dayLabel, longDate, todayNz } from './time';
+import { clock, dayLabel, listNames, longDate, todayNz } from './time';
 import { CATEGORIES, CATEGORY_NAMES, type Category, type Status, type Story } from './types';
 
 type Section = 'top' | Category;
@@ -115,9 +115,10 @@ export default function App() {
 
       <footer className="colophon">
         <p>
-          Nolede reads the public news feeds of RNZ, Stuff, the NZ Herald, 1News, the BBC, ABC, NPR and CBS a few
-          times a day. Reports of the same event are grouped, and Google’s Gemini writes the short versions from the
-          outlets’ own reporting. It can get things wrong: follow the links for the full story.
+          Nolede reads the public news feeds of {status ? listNames(status.sources) : 'New Zealand and world news outlets'}{' '}
+          a few times a day. Reports of the same event are grouped, and Google’s Gemini writes neutral short versions
+          from the outlets’ own reporting, ordered by how much each story matters to New Zealand. It can get things
+          wrong: follow the links for the full story, and support the outlets that do the reporting.
         </p>
         <p>
           <a href="https://james.satherley.org" target="_blank" rel="noopener noreferrer">

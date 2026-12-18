@@ -1,28 +1,23 @@
 import type { StoryDoc } from '../models/Story.js';
 import { AiUnavailable, generateJson } from './gemini.js';
+import { IMPORTANCE_GUIDE, clampRating } from './importance.js';
+
+export { scoreStory } from './importance.js';
 
 /**
- * Importance is personal, so the server only gives a neutral starting point:
- *   - impact (1-10): how many people it affects, how seriously and for how long, from Gemini
- *   - nz (1-10): how much it matters to someone living in New Zealand, from Gemini
- *   - coverage: how many outlets reported it, which needs no AI at all
- * Readers then tune sections and sources on the page itself (stored in their browser).
+ * Importance is rated once per update, over every recent story in a single request, so Gemini has
+ * the whole day's news as its baseline (rating stories one batch at a time gave it nothing to
+ * compare with). The fixed anchors keep the numbers steady from one day to the next.
  */
 
-const SYSTEM = `You rate news stories for a New Zealand news digest. Rate each story on two scales.
+const SYSTEM = `You rank the news for Nolede, a news digest for readers in New Zealand. You are given every
+story from roughly the last day and a half, newest first. Rate each one.
 
-impact, 1 to 10: how many people it affects, how seriously, and for how long. Anchors:
-10 war breaking out, a major natural disaster, a national election result, a pandemic declaration
-8 a major national policy or law change, a large economic shock, mass-casualty event abroad
-6 a significant national or international development most people would hear about
-4 a notable regional event, a court case of public interest, a mid-size business decision
-2 a minor local incident, a routine sports result, a small human-interest story
-1 celebrity gossip, trivia, pure entertainment
+${IMPORTANCE_GUIDE}
 
-nz, 1 to 10: how much it matters to someone living in New Zealand (10 directly affects most New
-Zealanders; 5 affects some New Zealanders or our region; 1 no connection to New Zealand).
-
-Be consistent: use the anchors, not the other stories in the list, to decide each number.`;
+Read the whole list before rating. Rate the stories against each other as well as against the anchors,
+so the day's most important story gets the highest rating and stories of similar weight get similar
+numbers. Return a rating for every id.`;
 
 const SCHEMA = {
   type: 'object',
@@ -31,47 +26,46 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { id: { type: 'integer' }, impact: { type: 'integer' }, nz: { type: 'integer' } },
-        required: ['id', 'impact', 'nz'],
+        properties: { id: { type: 'integer' }, nz: { type: 'integer' }, world: { type: 'integer' } },
+        required: ['id', 'nz', 'world'],
       },
     },
   },
   required: ['ratings'],
 };
 
-const BATCH = 60;
-const clamp = (n: number) => Math.min(10, Math.max(1, Math.round(n)));
+/** More than this and the oldest keep the ratings they already have. */
+const MAX_STORIES = 500;
 
-/** 0-100. Unrated stories sit in the middle until Gemini rates them. */
-export function scoreStory(story: Pick<StoryDoc, 'impact' | 'nz' | 'sources'>): number {
-  const outlets = new Set(story.sources.map((s) => s.name)).size;
-  const coverage = Math.min(outlets - 1, 4) * 5; // up to 20 for 5+ outlets
-  if (story.impact == null || story.nz == null) return 30 + coverage;
-  return Math.round(((story.impact - 1) / 9) * 60 + ((story.nz - 1) / 9) * 20 + coverage);
-}
+export async function rankStories(stories: StoryDoc[], counter: { requests: number }): Promise<{ rated: number; aiNote?: string }> {
+  const list = stories
+    .filter((s) => s.headline)
+    .sort((a, b) => b.lastPublishedAt.getTime() - a.lastPublishedAt.getTime())
+    .slice(0, MAX_STORIES);
+  if (!list.length) return { rated: 0 };
 
-export async function rateStories(stories: StoryDoc[], counter: { requests: number }): Promise<{ rated: number; aiNote?: string }> {
-  const todo = stories.filter((s) => s.summarised && (s.impact == null || s.nz == null));
-  let rated = 0;
-  for (let i = 0; i < todo.length; i += BATCH) {
-    const batch = todo.slice(i, i + BATCH);
-    const prompt = batch.map((s, id) => `${id}. ${s.headline} — ${s.summary}`).join('\n');
-    try {
-      const reply = await generateJson<{ ratings: { id: number; impact: number; nz: number }[] }>(
-        { label: 'rank', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 3000 },
-        counter,
-      );
-      for (const r of reply.ratings ?? []) {
-        const story = batch[r.id];
-        if (!story) continue;
-        story.impact = clamp(r.impact);
-        story.nz = clamp(r.nz);
-        rated++;
-      }
-    } catch (err) {
-      if (err instanceof AiUnavailable) return { rated, aiNote: err.message };
-      console.error(`[rank] ${(err as Error).message}`);
+  const prompt = list
+    .map((s, id) => `${id}. ${s.headline}${s.summary ? ` — ${s.summary}` : ''}`.replace(/\s+/g, ' '))
+    .join('\n');
+  try {
+    const reply = await generateJson<{ ratings: { id: number; nz: number; world: number }[] }>(
+      { label: 'rank', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 16000 },
+      counter,
+    );
+    let rated = 0;
+    for (const r of reply.ratings) {
+      const story = list[r.id];
+      const nz = clampRating(r.nz);
+      if (!story || nz == null) continue;
+      story.nz = nz;
+      story.impact = clampRating(r.world) ?? nz;
+      rated++;
     }
+    if (rated < list.length) console.warn(`[rank] Gemini rated ${rated} of ${list.length} stories`);
+    return { rated };
+  } catch (err) {
+    if (err instanceof AiUnavailable) return { rated: 0, aiNote: err.message };
+    console.error(`[rank] ${(err as Error).message}; keeping earlier ratings`);
+    return { rated: 0 };
   }
-  return { rated };
 }

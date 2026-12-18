@@ -20,7 +20,7 @@ export const env = {
   GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? '',
   GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-flash-lite-latest',
   // Our own ceiling, well under the free tier's. A normal day uses about 40 requests.
-  GEMINI_MAX_REQUESTS_PER_DAY: int('GEMINI_MAX_REQUESTS_PER_DAY', 200),
+  GEMINI_MAX_REQUESTS_PER_DAY: int('GEMINI_MAX_REQUESTS_PER_DAY', 100),
   // Minimum gap between requests, to stay under the free tier's per-minute limit.
   GEMINI_MIN_GAP_MS: int('GEMINI_MIN_GAP_MS', 7000),
 

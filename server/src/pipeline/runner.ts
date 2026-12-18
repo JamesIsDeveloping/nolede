@@ -3,13 +3,13 @@ import { asCategory } from '../categories.js';
 import { Item, ITEM_LIFETIME_MS, type ItemDoc } from '../models/Item.js';
 import { Run } from '../models/Run.js';
 import { Story, STORY_LIFETIME_MS, type StoryDoc } from '../models/Story.js';
-import { sources } from '../sources/index.js';
+import { sources, type Source } from '../sources/index.js';
 import { clusterItems, headlineOf } from './cluster.js';
 import { extractArticle, trimText } from './extract.js';
 import { readFeed, type FeedEntry } from './feeds.js';
-import { aiStatus } from './gemini.js';
-import { fetchText, robotsAllows, sleep } from './http.js';
-import { rateStories, scoreStory } from './rank.js';
+import { aiStatus, noteRequestsSoFarToday, pacificDayStart } from './gemini.js';
+import { fetchText, robotsPolicy, sleep } from './http.js';
+import { rankStories, scoreStory } from './rank.js';
 import { summariseItems } from './summarise.js';
 
 /** Feed entries older than this are ignored. */
@@ -24,23 +24,42 @@ export const isRunning = () => running;
 
 export type Trigger = 'schedule' | 'startup' | 'manual';
 
+/** After this many failed page requests in a row, stop asking that site for pages this update. */
+const SITE_FAILURES_BEFORE_GIVING_UP = 3;
+
 export async function runPipeline(trigger: Trigger): Promise<void> {
   if (running) {
     console.log('[run] already running; skipped');
     return;
   }
   running = true;
-  const run = await Run.create({ trigger, startedAt: new Date() });
   const counter = { requests: 0 };
   const notes = new Set<string>();
   const t0 = Date.now();
-
+  let run;
   try {
-    // 1. Read every feed.
-    const lists = await Promise.all(sources.flatMap((s) => s.feeds.map((f) => readFeed(s, f))));
+    // The admin command runs in its own process, so check the database for an update in progress too.
+    if (await Run.exists({ status: 'running', startedAt: { $gt: new Date(t0 - 2 * 3600_000) } })) {
+      console.log('[run] another update is in progress; skipped');
+      return;
+    }
+    run = await Run.create({ trigger, startedAt: new Date() });
+    const [today] = await Run.aggregate<{ n: number }>([
+      { $match: { startedAt: { $gte: pacificDayStart() } } },
+      { $group: { _id: null, n: { $sum: '$stats.aiRequests' } } },
+    ]);
+    noteRequestsSoFarToday(today?.n ?? 0);
+
+    // 0. Forget outlets that have been taken off the list.
+    const removed = await forgetRemovedSources();
+
+    // 1. Read every feed. A feed that fails just gives nothing this time.
     const now = Date.now();
+    const results = await Promise.all(sources.flatMap((s) => s.feeds.map((f) => readSource(s, f))));
+    const failedFeeds = results.filter((r) => r.problem).map((r) => `${r.label}: ${r.problem}`);
+    for (const f of failedFeeds) console.warn(`[feeds] ${f}`);
     const entries = new Map<string, FeedEntry>();
-    for (const e of lists.flat()) {
+    for (const e of results.flatMap((r) => r.entries)) {
       if (e.publishedAt && now - e.publishedAt.getTime() > FRESH_MS) continue;
       if (!entries.has(e.url)) entries.set(e.url, e);
     }
@@ -61,14 +80,17 @@ export async function runPipeline(trigger: Trigger): Promise<void> {
 
     // 4. Group into stories when anything changed.
     let touched: StoryDoc[] = [];
-    if (newItems > 0 || summary.summarised > 0 || summary.skipped > 0) {
+    if (newItems > 0 || removed > 0 || summary.summarised > 0 || summary.skipped > 0) {
       touched = await rebuildStories(now, counter, notes);
     }
 
-    // 5. Rate new stories and refresh every recent story's score.
+    // 5. Rank: all of the recent stories in one request, so Gemini judges them against each other.
+    //    Skipped when nothing changed. Then refresh every recent story's score.
     const recent = await Story.find({ lastPublishedAt: { $gte: new Date(now - WINDOW_MS) } });
-    const rating = await rateStories(recent, counter);
-    if (rating.aiNote) notes.add(rating.aiNote);
+    if (touched.length > 0 || recent.some((s) => s.nz == null)) {
+      const ranking = await rankStories(recent, counter);
+      if (ranking.aiNote) notes.add(ranking.aiNote);
+    }
     for (const story of recent) {
       story.score = scoreStory(story);
       await story.save();
@@ -87,26 +109,67 @@ export async function runPipeline(trigger: Trigger): Promise<void> {
         waitingForAi: stillWaiting,
         stories: touched.length,
         aiRequests: counter.requests,
+        feedsOk: results.length - failedFeeds.length,
+        feedsFailed: failedFeeds.length,
       },
+      failedFeeds,
       aiNote: notes.size ? [...notes].join('. ') : undefined,
     });
     await run.save();
     console.log(
-      `[run] ${trigger}: ${entries.size} in feeds, ${newItems} new, ${summary.summarised} summarised, ` +
-        `${summary.skipped} not news, ${stillWaiting} waiting, ${touched.length} stories updated, ` +
-        `${counter.requests} Gemini requests, ${Math.round((Date.now() - t0) / 1000)}s` +
-        (notes.size ? ` (${[...notes].join('; ')})` : ''),
+      `[run] ${trigger}: ${results.length - failedFeeds.length}/${results.length} feeds ok, ${entries.size} recent articles, ` +
+        `${newItems} new, ${summary.summarised} summarised, ${summary.skipped} not news, ${stillWaiting} waiting, ` +
+        `${touched.length} stories updated, ${counter.requests} Gemini requests (${aiStatus().usedToday} today), ` +
+        `${Math.round((Date.now() - t0) / 1000)}s` + (notes.size ? ` (${[...notes].join('; ')})` : ''),
     );
   } catch (err) {
     console.error('[run] failed:', err);
-    run.set({ status: 'failed', finishedAt: new Date(), error: (err as Error).message });
-    await run.save();
+    if (run) {
+      run.set({ status: 'failed', finishedAt: new Date(), error: (err as Error).message, 'stats.aiRequests': counter.requests });
+      await run.save().catch(() => {});
+    }
   } finally {
     running = false;
   }
 }
 
-/** Fetch article pages politely (one site at a time per site, robots.txt respected) and save new items. */
+interface SourceResult {
+  label: string;
+  entries: FeedEntry[];
+  problem?: string;
+}
+
+/** Read one feed, if the site allows it. Never throws. */
+async function readSource(source: Source, feedUrl: string): Promise<SourceResult> {
+  const label = `${source.name} ${new URL(feedUrl).pathname.split('/').filter(Boolean).slice(-2).join('/')}`.trim();
+  try {
+    const policy = await robotsPolicy(feedUrl);
+    if (!policy.allowed) return { label, entries: [], problem: 'robots.txt asks us not to read it' };
+    if (!policy.aiInput) return { label, entries: [], problem: 'the site asks for its content to be kept out of AI tools' };
+    return { label, ...(await readFeed(source, feedUrl)) };
+  } catch (err) {
+    return { label, entries: [], problem: (err as Error).message.slice(0, 80) };
+  }
+}
+
+/** Delete articles (and their stories) from outlets no longer on the list. Returns how many went. */
+async function forgetRemovedSources(): Promise<number> {
+  const names = sources.map((s) => s.name);
+  const gone = await Item.find({ source: { $nin: names } }).select('_id storyId source').lean();
+  if (!gone.length) return 0;
+  const storyIds = [...new Set(gone.map((i) => i.storyId?.toString()).filter((id): id is string => !!id))];
+  await Story.deleteMany({ _id: { $in: storyIds } });
+  await Item.updateMany({ storyId: { $in: storyIds } }, { $unset: { storyId: 1 } });
+  await Item.deleteMany({ _id: { $in: gone.map((i) => i._id) } });
+  console.log(`[run] removed ${gone.length} articles from outlets no longer used (${[...new Set(gone.map((i) => i.source))].join(', ')})`);
+  return gone.length;
+}
+
+/**
+ * Fetch article pages politely and save new items: one request at a time per site with a pause,
+ * robots.txt respected, and a site that keeps failing is left alone for the rest of the update
+ * (its feed text is used instead). One bad page never stops the rest.
+ */
 async function storeNewItems(fresh: FeedEntry[]): Promise<number> {
   const bySite = new Map<string, FeedEntry[]>();
   for (const e of fresh) {
@@ -116,33 +179,48 @@ async function storeNewItems(fresh: FeedEntry[]): Promise<number> {
 
   const docs: Record<string, unknown>[] = [];
   await Promise.all(
-    [...bySite.values()].map(async (list) => {
-      for (const [n, e] of list.entries()) {
-        let text = '';
-        let published = e.publishedAt;
-        let description = '';
-        if (e.source.fetchPage && (await robotsAllows(e.url))) {
-          if (n > 0) await sleep(PER_SITE_GAP_MS);
-          const page = await fetchText(e.url, 'text/html,application/xhtml+xml');
-          if (page && page.status === 200) {
-            const found = extractArticle(page.body, e.source.bodySelector);
-            text = found.text;
-            published ??= found.publishedAt;
-            description = found.description;
+    [...bySite.entries()].map(async ([host, list]) => {
+      let failures = 0;
+      let requested = false;
+      for (const e of list) {
+        try {
+          const policy = await robotsPolicy(e.url);
+          if (!policy.aiInput) continue; // the site asks to be kept out of AI tools
+          let text = '';
+          let published = e.publishedAt;
+          let description = '';
+          let title = e.title;
+          if (e.source.fetchPage && policy.allowed && failures < SITE_FAILURES_BEFORE_GIVING_UP) {
+            if (requested) await sleep(PER_SITE_GAP_MS);
+            requested = true;
+            const page = await fetchText(e.url, 'text/html,application/xhtml+xml');
+            if (page && page.status === 200) {
+              const found = extractArticle(page.body, e.source.bodySelector);
+              text = found.text;
+              published ??= found.publishedAt;
+              description = found.description;
+              title ||= found.title;
+              failures = 0;
+            } else if (++failures === SITE_FAILURES_BEFORE_GIVING_UP) {
+              console.warn(`[pages] ${host}: ${failures} failed requests in a row (last: ${page ? page.status : 'no response'}); using feed text for the rest`);
+            }
           }
+          if (!title) continue; // a sitemap page we couldn't read
+          const publishedAt = published ?? new Date();
+          if (Date.now() - publishedAt.getTime() > FRESH_MS) continue;
+          const teaser = e.teaser || description;
+          docs.push({
+            url: e.url,
+            source: e.source.name,
+            title,
+            teaser,
+            text: text || trimText(e.content) || teaser,
+            publishedAt,
+            expiresAt: new Date(publishedAt.getTime() + ITEM_LIFETIME_MS),
+          });
+        } catch (err) {
+          console.warn(`[pages] ${e.url}: ${(err as Error).message.slice(0, 80)}`);
         }
-        const publishedAt = published ?? new Date();
-        if (Date.now() - publishedAt.getTime() > FRESH_MS) continue;
-        const teaser = e.teaser || description;
-        docs.push({
-          url: e.url,
-          source: e.source.name,
-          title: e.title,
-          teaser,
-          text: text || trimText(e.content) || teaser,
-          publishedAt,
-          expiresAt: new Date(publishedAt.getTime() + ITEM_LIFETIME_MS),
-        });
       }
     }),
   );
@@ -164,7 +242,7 @@ async function rebuildStories(now: number, counter: { requests: number }, notes:
     'ai.status': { $in: ['pending', 'done', 'failed'] },
   })
     .sort({ publishedAt: -1 })
-    .limit(250);
+    .limit(400);
   if (!items.length) return [];
 
   const { groups, aiNote } = await clusterItems(items, counter);

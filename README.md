@@ -1,22 +1,36 @@
 # Nolede
 
-A news digest for New Zealand. A few times a day Nolede reads the public feeds of RNZ, Stuff,
-the NZ Herald, 1News, the BBC, ABC, NPR and CBS, groups reports of the same event, and has
-Google's Gemini (free tier) write a short headline, summary and paragraph for each story.
+A news digest for New Zealand, for friends and family. A few times a day Nolede reads the public
+feeds of New Zealand and world outlets, groups reports of the same event, and has Google's Gemini
+(free tier) write a neutral headline, summary and paragraph for each story, linking back to the
+outlets for the full reporting.
+
+Sources: RNZ, Stuff, The Post, The Press, 1News, ODT, Newsroom, The Spinoff, interest.co.nz and
+Waatea News; ABC (Australia), NPR, CBS News, PBS News, CNA, Euronews, the Japan Times and UN News.
 
 Live at <https://nolede.satherley.org>.
 
 ## How it works
 
-1. **Read feeds.** RSS/Atom only, with an honest `NoledeBot` user agent. Article pages are read for
-   their text where robots.txt allows; otherwise the feed's own text is used. Sites that refuse
-   automated readers (the Guardian, AP) are left out rather than worked around.
-2. **Summarise what's new.** Each article goes to Gemini once (results are kept by URL), eight per
-   request, so a normal day is about 40 requests: far inside the free tier.
+1. **Read feeds.** RSS/Atom (or, for The Spinoff, its sitemap), with an honest `NoledeBot` user
+   agent. Article pages are read for their text where robots.txt allows; otherwise the feed's own
+   text is used. A feed that fails, moves or blocks Nolede just gives nothing that update, and a site
+   whose pages keep failing is left alone until the next one.
+   Left out on purpose, because their published terms forbid summarising with AI or automated
+   reading: NZ Herald and Newstalk ZB (NZME), BBC, Al Jazeera, DW, SBS, France 24, the Guardian and AP.
+   A site can opt out at any time with `Content-Signal: ai-input=no` or by disallowing `NoledeBot`
+   in its robots.txt; Nolede checks on every update.
+2. **Summarise what's new.** Each article goes to Gemini once (results are kept by URL), twenty per
+   request. With one grouping and one ranking request per update, a normal day is about 30 to 40
+   requests.
+   Summaries are written to be neutral: claims are attributed, loaded words are avoided, and opinion
+   pieces are left out.
 3. **Group the same event.** Gemini groups reports across outlets, because headlines differ too much
    for word matching. Earlier groupings are kept, so stories don't jump around between updates.
-4. **Rank.** Gemini rates each story's impact and relevance to New Zealand against fixed anchors,
-   and stories covered by more outlets get a boost. Importance is personal, so readers can turn
+4. **Rank.** Once per update, every recent story goes to Gemini in one request, so it judges them
+   against each other with the whole day as a baseline. It rates how much each matters to someone
+   living in New Zealand (a world-changing event abroad still rates near the top), using fixed
+   anchors so the numbers stay steady between days, and stories covered by more outlets get a boost. Importance is personal, so readers can turn
    sections up, down or off, drop outlets and mute words under **Tune** (saved in their browser).
 
 If Gemini is unavailable (no key, the free daily limit, an outage) nothing breaks: stories appear
@@ -46,7 +60,7 @@ docker compose exec nolede node server/dist/cli.js rescore   # re-rate importanc
 |---|---|---|
 | `GEMINI_API_KEY` | (none) | Free key. Without it Nolede shows the outlets' own summaries. |
 | `GEMINI_MODEL` | `gemini-flash-lite-latest` | Any Gemini model your key can use. |
-| `GEMINI_MAX_REQUESTS_PER_DAY` | `200` | Nolede's own cap, under the free tier's. |
+| `GEMINI_MAX_REQUESTS_PER_DAY` | `100` | Nolede's own safety cap. Google's free limits show in AI Studio. |
 | `CRON_SCHEDULE` | `30 6,12,17,21 * * *` | When to update, in `TIMEZONE`. Semicolon-separated for several. |
 | `TIMEZONE` | `Pacific/Auckland` | |
 | `MONGODB_URI` | `mongodb://localhost:27017/nolede` | Set by docker-compose. |

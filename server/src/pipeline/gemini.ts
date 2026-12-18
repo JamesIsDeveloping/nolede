@@ -21,7 +21,25 @@ function msUntilPacificMidnight(): number {
   return ((24 * 60 - (h * 60 + m)) + 5) * 60_000;
 }
 
-const state = { day: pacificDay(), used: 0, lastAt: 0, blockedUntil: 0, blockedReason: '' };
+const state = { day: pacificDay(), used: 0, lastAt: 0, blockedUntil: 0, blockedReason: '', googleDailyLimit: 0 };
+
+/** Start of today in Pacific time, when Google's daily quotas reset. */
+export function pacificDayStart(): Date {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const n = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return new Date(Date.now() - ((n('hour') * 60 + n('minute')) * 60 + n('second')) * 1000);
+}
+
+/**
+ * Requests already made today, counted from the update records. Keeps the daily cap honest across
+ * restarts and between the server and the admin command (separate processes).
+ */
+export function noteRequestsSoFarToday(count: number): void {
+  aiStatus();
+  state.used = Math.max(state.used, count);
+}
 
 export function aiStatus(): { ok: boolean; reason: string; usedToday: number } {
   if (state.day !== pacificDay()) Object.assign(state, { day: pacificDay(), used: 0 });
@@ -74,17 +92,30 @@ export async function generateJson<T>(req: JsonRequest, counter?: { requests: nu
           responseJsonSchema: req.schema,
         },
       });
+      const usage = res.usageMetadata;
+      const finish = res.candidates?.[0]?.finishReason;
+      console.log(
+        `[gemini] ${req.label}: ${Date.now() - state.lastAt} ms, ${usage?.promptTokenCount ?? '?'} in, ` +
+          `${usage?.candidatesTokenCount ?? '?'} out, ${usage?.thoughtsTokenCount ?? 0} thinking` +
+          (finish && finish !== 'STOP' ? `, stopped: ${finish}` : '') + ` (request ${state.used} today)`,
+      );
       const text = res.text ?? '';
       try {
+        if (finish === 'MAX_TOKENS') throw new Error('cut off');
         return JSON.parse(text) as T;
       } catch {
-        if (attempt >= 2) throw new Error(`${req.label}: Gemini returned unreadable JSON`);
+        if (attempt >= 2) throw new Error(`${req.label}: Gemini returned unreadable JSON${finish ? ` (${finish})` : ''}`);
         continue;
       }
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       if (err.status === 429) {
         if (/PerDay|per day|daily/i.test(err.message)) {
+          // Google names the limit in the error ("limit: 20"); log it so the cap can be set to match.
+          const limit = /limit:\s*(\d+)/i.exec(err.message);
+          if (limit) state.googleDailyLimit = Number(limit[1]);
+          console.warn(`[gemini] Google's free daily limit reached after ${state.used} requests today` +
+            (limit ? ` (Google's limit: ${limit[1]} a day)` : ''));
           state.blockedUntil = Date.now() + msUntilPacificMidnight();
           state.blockedReason = "Gemini's free daily limit was reached; it resets overnight";
           throw new AiUnavailable(state.blockedReason);

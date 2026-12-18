@@ -9,7 +9,7 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { Item } from './models/Item.js';
 import { Run } from './models/Run.js';
 import { Story } from './models/Story.js';
-import { aiStatus } from './pipeline/gemini.js';
+import { aiStatus, pacificDayStart } from './pipeline/gemini.js';
 import { runPipeline } from './pipeline/runner.js';
 
 const command = process.argv[2] ?? 'status';
@@ -28,9 +28,14 @@ try {
       Run.find().sort({ startedAt: -1 }).limit(5).lean(),
     ]);
     console.log(`items ${items} (${byStatus.map((b) => `${b._id} ${b.n}`).join(', ')}), stories ${stories}`);
-    console.log(`gemini: ${aiStatus().ok ? 'available' : aiStatus().reason}`);
+    const [today] = await Run.aggregate<{ n: number }>([
+      { $match: { startedAt: { $gte: pacificDayStart() } } },
+      { $group: { _id: null, n: { $sum: '$stats.aiRequests' } } },
+    ]);
+    console.log(`gemini: ${aiStatus().ok ? 'available' : aiStatus().reason}; ${today?.n ?? 0} requests so far today (Pacific day)`);
     for (const r of runs) {
       console.log(`${r.startedAt.toISOString()} ${r.trigger} ${r.status} ${JSON.stringify(r.stats)}${r.aiNote ? ' note: ' + r.aiNote : ''}${r.error ? ' error: ' + r.error : ''}`);
+      for (const f of r.failedFeeds ?? []) console.log(`    feed problem: ${f}`);
     }
   } else {
     console.log('Usage: node server/dist/cli.js run|rescore|status');

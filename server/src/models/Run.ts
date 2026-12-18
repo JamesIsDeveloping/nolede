@@ -14,7 +14,11 @@ const runSchema = new Schema({
     waitingForAi: { type: Number, default: 0 },
     stories: { type: Number, default: 0 },
     aiRequests: { type: Number, default: 0 },
+    feedsOk: { type: Number, default: 0 },
+    feedsFailed: { type: Number, default: 0 },
   },
+  /** Feeds that gave nothing this time, with the reason ("RNZ world.xml: HTTP 503"). */
+  failedFeeds: { type: [String], default: [] },
   /** Plain-English note when Gemini could not be used, shown on the page. */
   aiNote: { type: String },
   error: { type: String },
