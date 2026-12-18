@@ -121,11 +121,6 @@ export default function App() {
           from the outlets’ own reporting, ordered by how much each story matters to New Zealand. It can get things
           wrong: follow the links for the full story, and support the outlets that do the reporting.
         </p>
-        <p>
-          <a href="https://james.satherley.org" target="_blank" rel="noopener noreferrer">
-            Made by James
-          </a>
-        </p>
       </footer>
 
       {status && (
