@@ -5,7 +5,8 @@ import { sleep } from './http.js';
 /** Thrown when Gemini can't be used right now (no key, our daily cap, or Google's quota). */
 export class AiUnavailable extends Error {}
 
-const client = env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY }) : null;
+// v1beta: the "-latest" model aliases and JSON-schema output are only on the beta API.
+const client = env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY, apiVersion: 'v1beta' }) : null;
 
 // Google's free-tier daily quotas reset at midnight Pacific time; count ours the same way.
 function pacificDay(): string {
@@ -131,6 +132,14 @@ export async function generateJson<T>(req: JsonRequest, counter?: { requests: nu
       if (err.status === 400 && /location is not supported|billing/i.test(err.message)) {
         state.blockedUntil = Date.now() + 24 * 3600_000;
         state.blockedReason = "Gemini's free tier refused requests from this server's location";
+        throw new AiUnavailable(state.blockedReason);
+      }
+      if (err.status === 404) {
+        // Wrong model name or API version: every request would fail the same way, so stop, and
+        // don't count it against the articles.
+        state.blockedUntil = Date.now() + 3600_000;
+        state.blockedReason = `Gemini model "${env.GEMINI_MODEL}" was not found`;
+        console.error(`[gemini] ${err.message.slice(0, 200)}`);
         throw new AiUnavailable(state.blockedReason);
       }
       if (err.status === 401 || err.status === 403) {
