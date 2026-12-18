@@ -12,7 +12,7 @@ api.get('/health', (_req, res) => {
 });
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const PUBLIC_FIELDS = 'headline summary detail category sources summarised firstPublishedAt lastPublishedAt score impact nz';
+const PUBLIC_FIELDS = 'headline summary detail category sources summarised wordingFrom firstPublishedAt lastPublishedAt score impact nz';
 
 /** Stories for one New Zealand calendar day, or (no day given) everything from the last 24 hours. */
 api.get('/stories', async (req, res) => {
@@ -29,17 +29,19 @@ api.get('/stories', async (req, res) => {
 
 /** Last update, available days, and whether Gemini summaries are working. */
 api.get('/status', async (_req, res) => {
-  const [last, days] = await Promise.all([
+  const [last, days, inProgress] = await Promise.all([
     Run.findOne({ status: { $ne: 'running' } }).sort({ startedAt: -1 }).lean(),
     Story.aggregate<{ _id: string; count: number }>([
       { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$firstPublishedAt', timezone: env.TIMEZONE } }, count: { $sum: 1 } } },
       { $sort: { _id: -1 } },
       { $limit: 8 },
     ]),
+    // The admin command runs updates in its own process, so ask the database too.
+    Run.exists({ status: 'running', startedAt: { $gt: new Date(Date.now() - 2 * 3600_000) } }),
   ]);
   res.set('Cache-Control', 'public, max-age=60');
   res.json({
-    updating: isRunning(),
+    updating: isRunning() || inProgress !== null,
     lastUpdate: last ? { at: last.finishedAt ?? last.startedAt, ok: last.status === 'done', aiNote: last.aiNote ?? null } : null,
     days: days.map((d) => ({ date: d._id, stories: d.count })),
     sources: [...new Set(sources.map((s) => s.name))],

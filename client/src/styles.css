@@ -314,9 +314,16 @@ button {
   font-family: var(--sans);
   font-size: 0.78rem;
   color: var(--muted);
-  max-width: 70ch;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px 40px;
 }
 .colophon p { margin: 0 0 8px; }
+.colophon p:last-child { white-space: nowrap; }
+@media (max-width: 640px) {
+  .colophon { flex-direction: column; }
+}
 
 @media (max-width: 560px) {
   body { font-size: 16px; }

@@ -86,13 +86,14 @@ export default function App() {
             ))}
         </div>
         <button type="button" className="text-button tune" onClick={() => setTuning(true)}>
-          Tune{isTuned(prefs) ? ' (on)' : ''}
+          Personalise{isTuned(prefs) ? ' (on)' : ''}
         </button>
       </div>
 
-      {status?.lastUpdate?.aiNote && waitingCount > 0 && (
+      {waitingCount > 0 && !status?.updating && (
         <p className="notice">
-          {status.lastUpdate.aiNote}. Stories marked “outlet's wording” will be summarised at the next update.
+          {waitingCount === 1 ? 'One story isn’t' : `${waitingCount} stories aren’t`} summarised yet, so{' '}
+          {waitingCount === 1 ? 'it shows' : 'they show'} the outlet’s own headline. They’ll be summarised at the next update.
         </p>
       )}
       {error && <p className="notice">Couldn't load the news ({error}). Try again shortly.</p>}
@@ -103,7 +104,7 @@ export default function App() {
         ) : ranked.length === 0 ? (
           <p className="empty">
             {stories?.length
-              ? 'Nothing left after your tuning. Open “Tune” to show more.'
+              ? 'Nothing left after your changes. Open “Personalise” to show more.'
               : 'No stories yet. The first update runs a minute after start-up; check back soon.'}
           </p>
         ) : section === 'top' ? (

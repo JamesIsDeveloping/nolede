@@ -25,6 +25,8 @@ export interface Story {
   category: Category;
   sources: { name: string; url: string }[];
   summarised: boolean;
+  /** Until summarised: the outlet whose own headline and blurb are shown. */
+  wordingFrom?: string;
   firstPublishedAt: string;
   lastPublishedAt: string;
   score: number;

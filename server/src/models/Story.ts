@@ -12,6 +12,8 @@ const storySchema = new Schema(
     category: { type: String, enum: CATEGORIES, default: 'nz' },
     /** False when the text is the outlet's own (Gemini was unavailable). */
     summarised: { type: Boolean, default: false },
+    /** Until it's summarised, the outlet whose own headline and blurb are shown. */
+    wordingFrom: { type: String, default: '' },
     firstPublishedAt: { type: Date, required: true, index: true },
     lastPublishedAt: { type: Date, required: true },
     /** Gemini's ratings, 1-10. Null until rated. */

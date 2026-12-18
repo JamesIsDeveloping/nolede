@@ -298,6 +298,7 @@ function storyFields(reports: ItemDoc[]) {
     detail: summarised ? rep.ai.detail ?? '' : '',
     category: summarised ? asCategory(rep.ai.category) : regionOf(rep.source) === 'world' ? 'world' : 'nz',
     summarised,
+    wordingFrom: summarised ? '' : rep.source,
     firstPublishedAt: first,
     lastPublishedAt: last,
     expiresAt: new Date(last.getTime() + STORY_LIFETIME_MS),

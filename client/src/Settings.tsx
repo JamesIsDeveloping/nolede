@@ -25,7 +25,7 @@ export function Settings({ open, onClose, prefs, onChange, sources }: Props) {
   return (
     <dialog ref={ref} className="settings" onClose={onClose} aria-labelledby="settings-title">
       <header className="settings__head">
-        <h2 id="settings-title">Tune your front page</h2>
+        <h2 id="settings-title">Personalise your front page</h2>
         <button type="button" className="text-button" onClick={onClose}>
           Done
         </button>

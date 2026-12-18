@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { ago, listNames } from './time';
+import { ago } from './time';
 import { CATEGORY_NAMES, type Story } from './types';
 
 interface Props {
@@ -56,8 +56,8 @@ export function StoryView({ story, variant, showSection }: Props) {
             <span className="story__dot" aria-hidden="true">
               ·
             </span>
-            <span className="story__flag" title={`Not yet summarised; this is ${listNames(names)}'s own wording`}>
-              outlet's wording
+            <span className="story__flag" title="Not summarised yet: this is the outlet's own headline and blurb. It will be summarised at the next update.">
+              {story.wordingFrom || names[0]}'s headline, not yet summarised
             </span>
           </>
         )}
