@@ -26,7 +26,8 @@ export interface Source {
  *   NZ Herald and Newstalk ZB (NZME): no use "with" LLMs or AI; BBC: "No using BBC content to create
  *   summaries"; Al Jazeera, DW: no automated scraping or mining; SBS: no AI grounding; France 24:
  *   reserves text and data mining; the Guardian: its API terms forbid combining its content using AI;
- *   AP News: refuses automated readers and only licenses its feed commercially.
+ *   AP News: refuses automated readers and only licenses its feed commercially. UN News: its
+ *   robots.txt disallows the feed.
  * Any site can also opt out at any time with "Content-Signal: ai-input=no" in its robots.txt, or by
  * disallowing NoledeBot; Nolede checks on every update.
  */
@@ -178,12 +179,5 @@ export const sources: Source[] = [
     maxPerFeed: 6,
     fetchPage: true,
     skip: /\/(opinion|life|culture|sports)\//,
-  },
-  {
-    name: 'UN News',
-    feeds: ['https://news.un.org/feed/subscribe/en/news/all/rss.xml'],
-    region: 'world',
-    maxPerFeed: 5,
-    fetchPage: true,
   },
 ];

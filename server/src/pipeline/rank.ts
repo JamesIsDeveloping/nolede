@@ -1,5 +1,5 @@
 import type { StoryDoc } from '../models/Story.js';
-import { AiUnavailable, generateJson } from './gemini.js';
+import { AiUnavailable, GeminiBusy, generateJson } from './gemini.js';
 import { IMPORTANCE_GUIDE, clampRating } from './importance.js';
 
 export { scoreStory } from './importance.js';
@@ -64,7 +64,7 @@ export async function rankStories(stories: StoryDoc[], counter: { requests: numb
     if (rated < list.length) console.warn(`[rank] Gemini rated ${rated} of ${list.length} stories`);
     return { rated };
   } catch (err) {
-    if (err instanceof AiUnavailable) return { rated: 0, aiNote: err.message };
+    if (err instanceof AiUnavailable || err instanceof GeminiBusy) return { rated: 0, aiNote: err.message };
     console.error(`[rank] ${(err as Error).message}; keeping earlier ratings`);
     return { rated: 0 };
   }

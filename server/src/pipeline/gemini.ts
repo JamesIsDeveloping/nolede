@@ -5,6 +5,9 @@ import { sleep } from './http.js';
 /** Thrown when Gemini can't be used right now (no key, our daily cap, or Google's quota). */
 export class AiUnavailable extends Error {}
 
+/** Google is overloaded (it said so, even after retrying). Nothing is wrong with the request: try again next update. */
+export class GeminiBusy extends Error {}
+
 // v1beta: the "-latest" model aliases and JSON-schema output are only on the beta API.
 const client = env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY, apiVersion: 'v1beta' }) : null;
 
@@ -125,9 +128,12 @@ export async function generateJson<T>(req: JsonRequest, counter?: { requests: nu
         await sleep(retryDelayMs(err) ?? 30_000 * attempt);
         continue;
       }
-      if (err.status >= 500 && attempt < 3) {
-        await sleep(15_000 * attempt);
-        continue;
+      if (err.status >= 500) {
+        if (attempt < 3) {
+          await sleep(20_000 * attempt);
+          continue;
+        }
+        throw new GeminiBusy(`Gemini was too busy (Google said ${err.status})`);
       }
       if (err.status === 400 && /location is not supported|billing/i.test(err.message)) {
         state.blockedUntil = Date.now() + 24 * 3600_000;

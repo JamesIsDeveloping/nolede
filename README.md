@@ -6,7 +6,7 @@ feeds of New Zealand and world outlets, groups reports of the same event, and ha
 outlets for the full reporting.
 
 Sources: RNZ, Stuff, The Post, The Press, 1News, ODT, Newsroom, The Spinoff, interest.co.nz and
-Waatea News; ABC (Australia), NPR, CBS News, PBS News, CNA, Euronews, the Japan Times and UN News.
+Waatea News; ABC (Australia), NPR, CBS News, PBS News, CNA, Euronews and the Japan Times.
 
 Live at <https://nolede.satherley.org>.
 

@@ -1,6 +1,6 @@
 import { CATEGORIES, asCategory } from '../categories.js';
 import type { ItemDoc } from '../models/Item.js';
-import { AiUnavailable, generateJson } from './gemini.js';
+import { AiUnavailable, GeminiBusy, generateJson } from './gemini.js';
 
 /** Articles per Gemini request. Bigger batches use fewer of the free tier's daily requests. */
 const BATCH = 20;
@@ -77,7 +77,8 @@ export async function summariseItems(items: ItemDoc[], counter: { requests: numb
     try {
       reply = await generateJson<Reply>({ label: 'summarise', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 20000 }, counter);
     } catch (err) {
-      if (err instanceof AiUnavailable) {
+      if (err instanceof AiUnavailable || err instanceof GeminiBusy) {
+        // Not the articles' fault: they wait for the next update without a strike against them.
         result.aiNote = err.message;
         break;
       }
