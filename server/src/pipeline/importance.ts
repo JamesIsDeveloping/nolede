@@ -12,7 +12,9 @@ nz: how much the story matters to a person living in New Zealand. This decides t
     pandemic, a major disaster here), or a world-changing event (a major war breaking out, a global
     financial crash)
 8   major New Zealand news (a big law or policy change, the Budget, a major court ruling, deaths in a
-    major incident here), or a major world event most New Zealanders will follow (a large disaster in
+    major incident here), anything that directly affects a large share of New Zealanders' money,
+    safety, personal data or everyday services (a data breach at a major retailer or bank, a nationwide
+    outage, an interest rate decision), or a major world event most New Zealanders will follow (a large disaster in
     Australia or the Pacific, a major turn in a war, an election in Australia, the US or China)
 6   significant New Zealand news most people would hear about (government decisions, important economic
     figures, a notable crime or court case, big business news), or overseas news with a clear effect on
@@ -25,7 +27,8 @@ nz: how much the story matters to a person living in New Zealand. This decides t
 world: how significant the story is globally, regardless of New Zealand (10 world-changing,
 6 significant within one country, 2 minor, 1 trivia).
 
-Rate how much a story matters, not how dramatic, emotional or surprising it is. Judge every person,
+Rate how much a story matters, not how dramatic, emotional or surprising it is: weigh how directly it
+affects New Zealanders, and how many of them, above how unusual or striking it is. Judge every person,
 party, group and country by the same standard, whatever the tone of the article.`;
 
 /**
