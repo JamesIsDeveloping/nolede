@@ -1,4 +1,5 @@
 import type { StoryDoc } from '../models/Story.js';
+import { env } from '../config/env.js';
 import { AiUnavailable, GeminiBusy, generateJson } from './gemini.js';
 import { IMPORTANCE_GUIDE, clampRating } from './importance.js';
 
@@ -49,7 +50,7 @@ export async function rankStories(stories: StoryDoc[], counter: { requests: numb
     .join('\n');
   try {
     const reply = await generateJson<{ ratings: { id: number; nz: number; world: number }[] }>(
-      { label: 'rank', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 16000 },
+      { label: 'rank', model: env.GEMINI_JUDGE_MODEL, system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 32000 },
       counter,
     );
     let rated = 0;

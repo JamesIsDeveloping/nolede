@@ -45,6 +45,15 @@ export function noteRequestsSoFarToday(count: number): void {
   state.used = Math.max(state.used, count);
 }
 
+/** Requests left today under Nolede's own cap. */
+export function requestsLeftToday(): number {
+  aiStatus();
+  return Math.max(0, env.GEMINI_MAX_REQUESTS_PER_DAY - state.used);
+}
+
+/** Models Google said don't exist, until when to stop asking for them. */
+const missingModels = new Map<string, number>();
+
 export function aiStatus(): { ok: boolean; reason: string; usedToday: number } {
   if (state.day !== pacificDay()) Object.assign(state, { day: pacificDay(), used: 0 });
   if (!client) return { ok: false, reason: 'No Gemini API key is set', usedToday: 0 };
@@ -63,6 +72,10 @@ function retryDelayMs(err: ApiError): number | null {
 
 export interface JsonRequest {
   label: string;
+  /** Defaults to GEMINI_MODEL. */
+  model?: string;
+  /** Tries when Google says it's overloaded (5xx). Each try counts as a request. */
+  tries?: number;
   system: string;
   prompt: string;
   schema: Record<string, unknown>;
@@ -77,6 +90,8 @@ export async function generateJson<T>(req: JsonRequest, counter?: { requests: nu
   for (let attempt = 1; ; attempt++) {
     const status = aiStatus();
     if (!status.ok || !client) throw new AiUnavailable(status.reason);
+    const model = req.model ?? env.GEMINI_MODEL;
+    if ((missingModels.get(model) ?? 0) > Date.now()) throw new AiUnavailable(`Gemini model "${model}" was not found`);
 
     const wait = state.lastAt + env.GEMINI_MIN_GAP_MS - Date.now();
     if (wait > 0) await sleep(wait);
@@ -86,7 +101,7 @@ export async function generateJson<T>(req: JsonRequest, counter?: { requests: nu
 
     try {
       const res = await client.models.generateContent({
-        model: env.GEMINI_MODEL,
+        model,
         contents: req.prompt,
         config: {
           systemInstruction: req.system,
@@ -99,7 +114,7 @@ export async function generateJson<T>(req: JsonRequest, counter?: { requests: nu
       const usage = res.usageMetadata;
       const finish = res.candidates?.[0]?.finishReason;
       console.log(
-        `[gemini] ${req.label}: ${Date.now() - state.lastAt} ms, ${usage?.promptTokenCount ?? '?'} in, ` +
+        `[gemini] ${req.label} (${res.modelVersion ?? model}): ${Date.now() - state.lastAt} ms, ${usage?.promptTokenCount ?? '?'} in, ` +
           `${usage?.candidatesTokenCount ?? '?'} out, ${usage?.thoughtsTokenCount ?? 0} thinking` +
           (finish && finish !== 'STOP' ? `, stopped: ${finish}` : '') + ` (request ${state.used} today)`,
       );
@@ -129,7 +144,7 @@ export async function generateJson<T>(req: JsonRequest, counter?: { requests: nu
         continue;
       }
       if (err.status >= 500) {
-        if (attempt < 3) {
+        if (attempt < (req.tries ?? 3)) {
           await sleep(20_000 * attempt);
           continue;
         }
@@ -141,12 +156,11 @@ export async function generateJson<T>(req: JsonRequest, counter?: { requests: nu
         throw new AiUnavailable(state.blockedReason);
       }
       if (err.status === 404) {
-        // Wrong model name or API version: every request would fail the same way, so stop, and
-        // don't count it against the articles.
-        state.blockedUntil = Date.now() + 3600_000;
-        state.blockedReason = `Gemini model "${env.GEMINI_MODEL}" was not found`;
+        // Wrong model name or API version: every request for it would fail the same way, so stop
+        // asking for that model for an hour, and don't count it against the articles.
+        missingModels.set(model, Date.now() + 3600_000);
         console.error(`[gemini] ${err.message.slice(0, 200)}`);
-        throw new AiUnavailable(state.blockedReason);
+        throw new AiUnavailable(`Gemini model "${model}" was not found`);
       }
       if (err.status === 401 || err.status === 403) {
         state.blockedUntil = Date.now() + 3600_000;

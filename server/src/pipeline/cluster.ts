@@ -1,5 +1,6 @@
 import type { ItemDoc } from '../models/Item.js';
-import { AiUnavailable, generateJson } from './gemini.js';
+import { env } from '../config/env.js';
+import { AiUnavailable, GeminiBusy, generateJson } from './gemini.js';
 
 /**
  * Group items that report the same event. Gemini does the matching, because outlets word
@@ -11,6 +12,9 @@ const SYSTEM = `You group news reports that are about the same specific event or
 
 Group two reports only if a reader would call them the same story: the same incident, announcement,
 decision, result or statement, even if the outlets word it very differently or one adds a new detail.
+Outlets often describe one event in quite different words ("record drug haul found in shipping
+container" and "781kg seized in country's biggest bust"), so match on the facts (who, what, where, when, the numbers),
+not the wording. Check the whole list for each event: one event can have reports from many outlets.
 Do not group reports that merely share a topic, a person or a place (two different court cases,
 two different storms, two different statements by the same minister).
 
@@ -69,11 +73,14 @@ export async function clusterItems(items: ItemDoc[], counter: { requests: number
   let aiNote: string | undefined;
   if (items.length >= 2) {
     const prompt = items
-      .map((item, i) => `${i}. [${item.source}] ${headlineOf(item)}${item.ai?.summary ? ' — ' + item.ai.summary : ''}`)
+      .map((item, i) => {
+        const about = item.ai?.summary || item.teaser;
+        return `${i}. [${item.source}] ${headlineOf(item)}${about ? ' — ' + about : ''}`.replace(/\s+/g, ' ');
+      })
       .join('\n');
     try {
       const reply = await generateJson<{ groups: number[][] }>(
-        { label: 'cluster', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 8000 },
+        { label: 'cluster', model: env.GEMINI_JUDGE_MODEL, system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 24000 },
         counter,
       );
       for (const group of reply.groups ?? []) {
@@ -82,7 +89,7 @@ export async function clusterItems(items: ItemDoc[], counter: { requests: number
       }
       usedAi = true;
     } catch (err) {
-      if (err instanceof AiUnavailable) aiNote = err.message;
+      if (err instanceof AiUnavailable || err instanceof GeminiBusy) aiNote = err.message;
       else console.error(`[cluster] ${(err as Error).message}; grouping by headline words instead`);
       // Fallback: obvious matches by headline wording only.
       const sets = items.map((item) => words(headlineOf(item)));

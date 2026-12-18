@@ -69,7 +69,8 @@ export function personalise(stories: Story[], prefs: Prefs, preferFresh: boolean
     .filter((s) => !muted || !muted.test(`${s.headline} ${s.summary}`))
     .map((s) => {
       const ageHours = (now - new Date(s.lastPublishedAt).getTime()) / 3600_000;
-      const freshness = !preferFresh ? 1 : ageHours < 6 ? 1 : ageHours < 14 ? 0.9 : 0.75;
+      // Importance leads; age only nudges, so a big story from this morning stays above minor new ones.
+      const freshness = !preferFresh ? 1 : ageHours < 12 ? 1 : ageHours < 24 ? 0.95 : 0.88;
       return { story: s, rank: (s.score + 10) * FACTOR[prefs.weights[s.category]] * freshness };
     })
     .sort((a, b) => b.rank - a.rank)

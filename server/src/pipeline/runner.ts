@@ -27,7 +27,13 @@ export type Trigger = 'schedule' | 'startup' | 'manual';
 /** After this many failed page requests in a row, stop asking that site for pages this update. */
 const SITE_FAILURES_BEFORE_GIVING_UP = 3;
 
-export async function runPipeline(trigger: Trigger): Promise<void> {
+export interface RunOptions {
+  /** false: only regroup and re-rank what's already stored (the admin `regroup` command). */
+  readFeeds?: boolean;
+}
+
+export async function runPipeline(trigger: Trigger, options: RunOptions = {}): Promise<void> {
+  const readFeeds = options.readFeeds ?? true;
   if (running) {
     console.log('[run] already running; skipped');
     return;
@@ -51,11 +57,11 @@ export async function runPipeline(trigger: Trigger): Promise<void> {
     noteRequestsSoFarToday(today?.n ?? 0);
 
     // 0. Forget outlets that have been taken off the list.
-    const removed = await forgetRemovedSources();
+    const removed = readFeeds ? await forgetRemovedSources() : 0;
 
     // 1. Read every feed. A feed that fails just gives nothing this time.
     const now = Date.now();
-    const results = await Promise.all(sources.flatMap((s) => s.feeds.map((f) => readSource(s, f))));
+    const results = readFeeds ? await Promise.all(sources.flatMap((s) => s.feeds.map((f) => readSource(s, f)))) : [];
     const failedFeeds = results.filter((r) => r.problem).map((r) => `${r.label}: ${r.problem}`);
     for (const f of failedFeeds) console.warn(`[feeds] ${f}`);
     const entries = new Map<string, FeedEntry>();
@@ -72,7 +78,7 @@ export async function runPipeline(trigger: Trigger): Promise<void> {
     const newItems = await storeNewItems(fresh);
 
     // 3. Summarise everything still waiting (new items, plus any Gemini couldn't do last time).
-    const waiting = await Item.find({ 'ai.status': 'pending', publishedAt: { $gte: new Date(now - WINDOW_MS) } })
+    const waiting = !readFeeds ? [] : await Item.find({ 'ai.status': 'pending', publishedAt: { $gte: new Date(now - WINDOW_MS) } })
       .sort({ publishedAt: -1 })
       .limit(200);
     const summary = waiting.length ? await summariseItems(waiting, counter) : { summarised: 0, skipped: 0 };
@@ -80,7 +86,7 @@ export async function runPipeline(trigger: Trigger): Promise<void> {
 
     // 4. Group into stories when anything changed.
     let touched: StoryDoc[] = [];
-    if (newItems > 0 || removed > 0 || summary.summarised > 0 || summary.skipped > 0) {
+    if (!readFeeds || newItems > 0 || removed > 0 || summary.summarised > 0 || summary.skipped > 0) {
       touched = await rebuildStories(now, counter, notes);
     }
 

@@ -1,7 +1,7 @@
 /**
  * Admin commands, run inside the container:
  *   node server/dist/cli.js run      update now
- *   node server/dist/cli.js rescore  forget Gemini's importance ratings so the next update rates again
+ *   node server/dist/cli.js regroup  group duplicates and rank again, without reading feeds (2 Gemini requests)
  *   node server/dist/cli.js status   counts and the last few updates
  * There is deliberately no web endpoint for these: anyone could press it.
  */
@@ -17,9 +17,9 @@ await connectDB();
 try {
   if (command === 'run') {
     await runPipeline('manual');
-  } else if (command === 'rescore') {
-    const res = await Story.updateMany({}, { impact: null, nz: null });
-    console.log(`Cleared ratings on ${res.modifiedCount} stories; the next update rates them again.`);
+  } else if (command === 'regroup' || command === 'rescore') {
+    // Group duplicates and rank again, without reading feeds or summarising: 2 Gemini requests.
+    await runPipeline('manual', { readFeeds: false });
   } else if (command === 'status') {
     const [items, stories, byStatus, runs] = await Promise.all([
       Item.countDocuments(),
@@ -38,7 +38,7 @@ try {
       for (const f of r.failedFeeds ?? []) console.log(`    feed problem: ${f}`);
     }
   } else {
-    console.log('Usage: node server/dist/cli.js run|rescore|status');
+    console.log('Usage: node server/dist/cli.js run|regroup|status');
   }
 } finally {
   await disconnectDB();

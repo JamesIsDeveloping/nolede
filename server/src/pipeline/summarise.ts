@@ -1,10 +1,11 @@
 import { CATEGORIES, asCategory } from '../categories.js';
 import type { ItemDoc } from '../models/Item.js';
-import { AiUnavailable, GeminiBusy, generateJson } from './gemini.js';
+import { AiUnavailable, GeminiBusy, generateJson, requestsLeftToday } from './gemini.js';
 
 /** Articles per Gemini request. Bigger batches use fewer of the free tier's daily requests. */
 const BATCH = 20;
 const MAX_ATTEMPTS = 3;
+const RESERVED_FOR_GROUPING_AND_RANKING = 4;
 
 const SYSTEM = `You write the short versions of news articles for Nolede, a news digest for readers in
 New Zealand. Tell readers what happened as fairly and neutrally as a news agency would.
@@ -68,6 +69,11 @@ export async function summariseItems(items: ItemDoc[], counter: { requests: numb
   const result: SummariseResult = { summarised: 0, skipped: 0 };
 
   for (let i = 0; i < items.length; i += BATCH) {
+    // Grouping and ranking matter more than any one batch of summaries: keep requests for them.
+    if (requestsLeftToday() <= RESERVED_FOR_GROUPING_AND_RANKING) {
+      result.aiNote = 'Saving the last of today’s Gemini requests for grouping and ranking';
+      break;
+    }
     const batch = items.slice(i, i + BATCH);
     const prompt = batch
       .map((item, id) => `<article id="${id}" source="${item.source}">\nTitle: ${item.title}\n\n${item.text || item.teaser}\n</article>`)
@@ -75,7 +81,7 @@ export async function summariseItems(items: ItemDoc[], counter: { requests: numb
 
     let reply: Reply;
     try {
-      reply = await generateJson<Reply>({ label: 'summarise', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 20000 }, counter);
+      reply = await generateJson<Reply>({ label: 'summarise', system: SYSTEM, prompt, schema: SCHEMA, maxOutputTokens: 20000, tries: 2 }, counter);
     } catch (err) {
       if (err instanceof AiUnavailable || err instanceof GeminiBusy) {
         // Not the articles' fault: they wait for the next update without a strike against them.

@@ -51,7 +51,7 @@ Admin commands (inside the container; there is deliberately no web button for th
 ```bash
 docker compose exec nolede node server/dist/cli.js status    # counts and the last updates
 docker compose exec nolede node server/dist/cli.js run       # update now
-docker compose exec nolede node server/dist/cli.js rescore   # re-rate importance at the next update
+docker compose exec nolede node server/dist/cli.js regroup   # group duplicates and rank again (2 requests)
 ```
 
 ## Settings
@@ -59,7 +59,8 @@ docker compose exec nolede node server/dist/cli.js rescore   # re-rate importanc
 | Variable | Default | |
 |---|---|---|
 | `GEMINI_API_KEY` | (none) | Free key. Without it Nolede shows the outlets' own summaries. |
-| `GEMINI_MODEL` | `gemini-flash-lite-latest` | Any Gemini model your key can use. |
+| `GEMINI_MODEL` | `gemini-flash-lite-latest` | Writes the summaries (the bulk of the requests). |
+| `GEMINI_JUDGE_MODEL` | `gemini-flash-latest` | Groups duplicates and ranks: one request each per update. |
 | `GEMINI_MAX_REQUESTS_PER_DAY` | `100` | Nolede's own safety cap. Google's free limits show in AI Studio. |
 | `CRON_SCHEDULE` | `30 6,12,17,21 * * *` | When to update, in `TIMEZONE`. Semicolon-separated for several. |
 | `TIMEZONE` | `Pacific/Auckland` | |
